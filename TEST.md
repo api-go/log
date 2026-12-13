@@ -186,3 +186,9 @@ BenchmarkLoggerInfo-16                      	  876226	      1500 ns/op
 BenchmarkMarshalNestedSensitiveFields/disabled-16         	 1691953	       711.1 ns/op	     512 B/op	      12 allocs/op
 BenchmarkMarshalNestedSensitiveFields/normalized-16       	  848270	      1475 ns/op	     696 B/op	      21 allocs/op
 ```
+
+## v1.5.22 验证（2026-12-13）
+
+- 使用正式依赖执行 `GOWORK=off go test -v ./...` 和 `GOWORK=off go test -bench=. ./...`。
+- 覆盖归档重试、字典恢复、日志查询与 Tail、日索引、跨应用调用拓扑及其重启恢复。
+- 使用 `go doc` 与导出源码核对 API。arm64 上 `BenchmarkArchiveWrite` 为 8448 ns/op，`BenchmarkLogger_RequestLog_Realistic` 为 1566 ns/op。

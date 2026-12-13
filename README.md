@@ -250,3 +250,7 @@ Human-readable output is always colored; -json emits ANSI-free JSONL for collect
 v1.5.21: dependency alignment with safe v1.5.6 / crypto v1.5.11. Development uses explicit local replacements; remove before release. Public API unchanged.
 
 Release v1.5.21: verified with published dependencies and GOWORK=off; all temporary replacements have been removed. Earlier development-validation notes describe historical local checks.
+
+## 压缩归档采集
+
+`github.com/api-go/log/collector` 提供 HTTP 发送器和接收 handler。发送原有 gzip 块和各归档的字典增量，接收端持久化后推进游标。监控按分钟保存警告与错误计数和记录，可用整分钟周期查询。写入和查询使用不同的 Bearer Token。

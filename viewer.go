@@ -19,6 +19,34 @@ var workspaceRoot, _ = os.Getwd()
 func Viewable(line string) string { return viewable(line, GetMeta) }
 
 func viewable(line string, getMeta func(string) []MetaField) string {
+	return viewableMarked(line, getMeta, nil)
+}
+
+type ViewField struct {
+	Field string
+	Value string
+	Start int
+	End   int
+}
+
+func CorrelationField(name string) string {
+	switch strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "-", ""), "_", "")) {
+	case "traceid":
+		return "traceid"
+	case "userid":
+		return "userid"
+	case "clientip":
+		return "clientip"
+	case "sessionid":
+		return "sessionid"
+	case "deviceid":
+		return "deviceid"
+	default:
+		return ""
+	}
+}
+
+func viewableMarked(line string, getMeta func(string) []MetaField, mark func(ViewField)) string {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "[") {
 		// Fallback highlight for non-array strings
@@ -59,6 +87,24 @@ func viewable(line string, getMeta func(string) []MetaField) string {
 	}
 
 	var builder strings.Builder
+	appendField := func(name string, value any, rendered string) {
+		start := builder.Len()
+		builder.WriteString(rendered)
+		if mark == nil {
+			return
+		}
+		field := CorrelationField(name)
+		if field == "" {
+			return
+		}
+		switch value.(type) {
+		case string, int, int64, uint64, float64:
+			text := cast.String(value)
+			if text != "" && len(text) <= 256 && strings.IndexFunc(text, func(r rune) bool { return r < 32 || r == 127 }) < 0 {
+				mark(ViewField{Field: field, Value: text, Start: start, End: builder.Len()})
+			}
+		}
+	}
 
 	for i, v := range arr {
 		if v == nil || cast.String(v) == "0" { // 0 is gap
@@ -90,7 +136,7 @@ func viewable(line string, getMeta func(string) []MetaField) string {
 					ev := extraMap[k]
 					builder.WriteString("  ")
 					builder.WriteString(shell.Style(shell.TextWhite, shell.Dim, shell.Italic, k+":"))
-					builder.WriteString(renderValue(ev, 0, ""))
+					appendField(k, ev, renderValue(ev, 0, ""))
 				}
 			}
 			continue
@@ -168,7 +214,11 @@ func viewable(line string, getMeta func(string) []MetaField) string {
 			builder.WriteString(shell.Style(shell.TextWhite, shell.Dim, shell.Italic, name+":"))
 		}
 
-		builder.WriteString(vStr)
+		name := m.Name
+		if CorrelationField(m.KeyName) != "" {
+			name = m.KeyName
+		}
+		appendField(name, v, vStr)
 	}
 
 	return builder.String()

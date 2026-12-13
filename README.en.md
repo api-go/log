@@ -34,3 +34,7 @@ Human-readable output is always colored; -json emits ANSI-free JSONL for collect
 v1.5.21: dependency alignment with safe v1.5.6 / crypto v1.5.11. Development uses explicit local replacements; remove before release. Public API unchanged.
 
 Release v1.5.21: verified with published dependencies and GOWORK=off; all temporary replacements have been removed. Earlier development-validation notes describe historical local checks.
+
+## Archive collection
+
+Use `github.com/api-go/log/collector` to transfer gzip blocks and dictionary updates. `Client.Run` follows rotating files until its context is cancelled. `Server` acknowledges the persisted cursor, serves recent logs and live Tail, and exposes alerts and call topology. It supports optional daily indexes and rebuilds. Use separate credentials for writing and querying. Read operations retain caller-defined application scope.

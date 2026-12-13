@@ -48,6 +48,10 @@ func LogPath(conf Config, now time.Time) (string, error) {
 func DefaultConfig() Config { return DefaultLogger.config }
 
 func formatQueryLine(line []byte, opts QueryOptions, meta map[string][]MetaField) string {
+	return formatQueryLineMarked(line, opts, meta, nil)
+}
+
+func formatQueryLineMarked(line []byte, opts QueryOptions, meta map[string][]MetaField, mark func(ViewField)) string {
 	if opts.Raw {
 		return string(line)
 	}
@@ -74,7 +78,7 @@ func formatQueryLine(line []byte, opts QueryOptions, meta map[string][]MetaField
 	if opts.JSON {
 		return toJSON(string(line), get)
 	}
-	value := viewable(string(line), get)
+	value := viewableMarked(string(line), get, mark)
 	if !opts.Color {
 		value = shell.StripANSI(value)
 	}
