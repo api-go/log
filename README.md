@@ -254,3 +254,7 @@ Release v1.5.21: verified with published dependencies and GOWORK=off; all tempor
 ## 压缩归档采集
 
 `github.com/api-go/log/collector` 提供 HTTP 发送器和接收 handler。发送原有 gzip 块和各归档的字典增量，接收端持久化后推进游标。监控按分钟保存警告与错误计数和记录，可用整分钟周期查询。写入和查询使用不同的 Bearer Token。
+
+### 调用拓扑 SSE
+
+`collector.Client.StreamTopology(ctx, apps)` 订阅指定应用的调用拓扑。首次连接和重连返回当前快照，后续在快照变化时发送 `topology` 事件。采集器重启后的首个五分钟窗口标为部分统计。

@@ -236,10 +236,14 @@ func (s *Server) tail(w http.ResponseWriter, r *http.Request) {
 var tailHTTPClient = &http.Client{CheckRedirect: defaultClient.CheckRedirect}
 
 func (c Client) Tail(ctx context.Context, filters url.Values, last string) (*http.Response, error) {
+	return c.openStream(ctx, "/tail", filters, last)
+}
+
+func (c Client) openStream(ctx context.Context, path string, filters url.Values, last string) (*http.Response, error) {
 	if c.Token == nil {
 		return nil, errors.New("log collector token missing")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/tail?"+filters.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+path+"?"+filters.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

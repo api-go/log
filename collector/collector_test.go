@@ -1,6 +1,7 @@
 package collector_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/api-go/cast"
 	"github.com/api-go/log"
 	"github.com/api-go/log/collector"
 	"github.com/api-go/safe"
@@ -271,6 +273,21 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 	if edge.From != "frontend" || edge.To != "backend" || edge.Success != 2 || edge.Failed != 1 || !edge.LastOK || edge.LastAt == 0 || edge.RequestsPerSecond <= 0 ||
 		len(edge.Failures) != 1 || edge.Failures[0].TraceID != "trace-topology" || edge.Failures[0].Error != "backend unavailable" {
 		t.Fatalf("unexpected call counts or failure details: %+v", edge)
+	}
+	stream, err := client.StreamTopology(ctx, []string{"frontend"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(stream.Body)
+	scanner.Scan()
+	if scanner.Text() != "event: topology" || !scanner.Scan() {
+		stream.Body.Close()
+		t.Fatal("missing initial topology event")
+	}
+	live, err := cast.FromJSON[collector.CallTopology]([]byte(strings.TrimPrefix(scanner.Text(), "data: ")))
+	stream.Body.Close()
+	if err != nil || len(live.Edges) != 1 || live.Edges[0].Success != 2 || live.Edges[0].Failed != 1 {
+		t.Fatalf("unexpected live topology: %+v, %v", live, err)
 	}
 	restarted := httptest.NewServer(&collector.Server{Dir: dir, ReadToken: reader})
 	defer restarted.Close()

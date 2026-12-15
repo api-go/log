@@ -1,3 +1,8 @@
+## v1.5.23 发布验证（2026-12-15）
+
+- 验证归档提交后的 SSE 首次快照及成功、失败计数。独立模块全量测试及基准测试通过。
+- Apple M3 Max 上 BenchmarkLoggerInfo 为 1282 ns/op。使用 `GOWORK=off go doc -all ./collector` 与源码核对 API。
+
 ## v1.5.17 验证（2026-10-08）
 
 - `GOWORK=off go test -v ./...`、`GOWORK=off go test -bench=. ./...`、`GOWORK=off go test -race ./...` 均通过，使用已发布依赖。

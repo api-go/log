@@ -172,7 +172,7 @@ func (s *Server) recent(w http.ResponseWriter, r *http.Request) {
 				return true
 			}
 			if topology {
-				addCall(calls, archive.app, event, fields, to-topologyRateWindow)
+				addCall(calls, archive.app, event, fields, to-topologyRateWindow, false)
 				return true
 			}
 			event.Line = recentPreview(event.Line)

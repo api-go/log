@@ -44,6 +44,10 @@ type Server struct {
 	topologyMu            sync.Mutex
 	topology              map[[2]string]*CallEdge
 	topologySaved         time.Time
+	topologySince         time.Time
+	topologySnapshotAt    int64
+	topologySnapshot      CallTopology
+	topologyStreams       chan struct{}
 }
 
 // WriteCredential derives the write token scoped to one application.
@@ -91,12 +95,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.rebuild(w, r)
 		return
 	}
-	if r.Method == "GET" && (r.URL.Path == "/events" || r.URL.Path == "/recent" || r.URL.Path == "/tail" || r.URL.Path == "/summary" || r.URL.Path == "/topology") {
+	if r.Method == "GET" && (r.URL.Path == "/events" || r.URL.Path == "/recent" || r.URL.Path == "/tail" || r.URL.Path == "/summary" || r.URL.Path == "/topology" || r.URL.Path == "/topology-stream") {
 		if !authorized(r, s.ReadToken) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		if r.URL.Path == "/tail" {
+		if r.URL.Path == "/topology-stream" {
+			s.streamTopology(w, r)
+		} else if r.URL.Path == "/tail" {
 			s.tail(w, r)
 		} else if r.URL.Path == "/summary" {
 			s.summary(w)
@@ -266,7 +272,7 @@ func (s *Server) commit(w http.ResponseWriter, r *http.Request, root string) {
 	var lowest, highest int64
 	end, err := log.DecodeArchiveTransfer(archive, filepath.Base(root), cursor.Block, func(line string) error {
 		event, fields := parseEventFields(line)
-		addCall(calls, app, event, fields, now.Unix()-topologyRateWindow+1)
+		addCall(calls, app, event, fields, now.Unix()-topologyRateWindow+1, true)
 		if event.Time > 0 {
 			if lowest == 0 || event.Time < lowest {
 				lowest = event.Time

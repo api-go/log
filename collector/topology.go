@@ -34,6 +34,7 @@ type CallEdge struct {
 	LastOK            bool
 	RequestsPerSecond float64
 	seconds           map[int64]int
+	buckets           map[int64]callBucket
 }
 
 type CallTopology struct {
@@ -41,7 +42,9 @@ type CallTopology struct {
 	Edges   []*CallEdge
 }
 
-func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[string]any, recentFrom int64) {
+type callBucket struct{ success, failed int }
+
+func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[string]any, recentFrom int64, trackWindow bool) {
 	if !strings.EqualFold(cast.String(fields["LogType"]), "call") {
 		return
 	}
@@ -73,6 +76,18 @@ func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[
 			edge.seconds = make(map[int64]int)
 		}
 		edge.seconds[event.Time]++
+	}
+	if trackWindow && event.Time >= recentFrom-(topologyWindow-topologyRateWindow) && event.Time <= recentFrom+topologyRateWindow-1 {
+		if edge.buckets == nil {
+			edge.buckets = make(map[int64]callBucket)
+		}
+		bucket := edge.buckets[event.Time]
+		if ok {
+			bucket.success++
+		} else {
+			bucket.failed++
+		}
+		edge.buckets[event.Time] = bucket
 	}
 	if ok {
 		edge.Success++
@@ -109,6 +124,7 @@ func (s *Server) loadTopologyLocked() {
 	if s.topology != nil {
 		return
 	}
+	s.topologySince = time.Now()
 	s.topology = make(map[[2]string]*CallEdge)
 	file, err := os.Stat(filepath.Join(s.Dir, "call-topology.json"))
 	if err != nil || file.Size() > 32<<20 {
@@ -154,6 +170,25 @@ func (s *Server) recordTopology(edges map[[2]string]*CallEdge, now time.Time) {
 		if delta.LastFailure > 0 && delta.LastFailure <= now.Add(time.Minute).Unix() && delta.LastFailure >= edge.LastFailure {
 			checkpoint = checkpoint || edge.LastFailureDetail == nil
 			edge.LastFailure, edge.LastFailureDetail = delta.LastFailure, delta.LastFailureDetail
+		}
+		if edge.buckets == nil {
+			edge.buckets = make(map[int64]callBucket)
+		}
+		for second := range edge.buckets {
+			if second <= now.Unix()-topologyWindow {
+				delete(edge.buckets, second)
+			}
+		}
+		for second, deltaBucket := range delta.buckets {
+			bucket := edge.buckets[second]
+			bucket.success += deltaBucket.success
+			bucket.failed += deltaBucket.failed
+			edge.buckets[second] = bucket
+		}
+		edge.Failures = append(edge.Failures, delta.Failures...)
+		sort.SliceStable(edge.Failures, func(i, j int) bool { return edge.Failures[i].Time > edge.Failures[j].Time })
+		if len(edge.Failures) > 5 {
+			edge.Failures = edge.Failures[:5]
 		}
 		if edge.seconds == nil {
 			edge.seconds = make(map[int64]int)
