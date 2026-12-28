@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/api-go/cast"
+	"github.com/api-go/file"
 	"github.com/api-go/log"
 	"github.com/api-go/log/collector"
 	"github.com/api-go/safe"
@@ -225,6 +226,7 @@ func TestDailyIndexSearchesAcrossAuthorizedApplications(t *testing.T) {
 }
 
 type topologyTestCall struct {
+	Canceled bool
 	log.BaseLog
 	Target string
 	Path   string
@@ -255,6 +257,11 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 		}
 		logger.Log(entry)
 	}
+	for _, message := range []string{"context canceled", "wrapped: context canceled"} {
+		entry := &topologyTestCall{Target: "backend", Error: message, Canceled: message != "context canceled"}
+		logger.FillBase(&entry.BaseLog, "call")
+		logger.Log(entry)
+	}
 	archive, err := log.LogPath(conf, now)
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +277,7 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 		t.Fatalf("unexpected call topology: %+v %v", result, err)
 	}
 	edge := result.Edges[0]
-	if edge.From != "frontend" || edge.To != "backend" || edge.Success != 2 || edge.Failed != 1 || !edge.LastOK || edge.LastAt == 0 || edge.RequestsPerSecond <= 0 ||
+	if edge.From != "frontend" || edge.To != "backend" || edge.Success != 2 || edge.Canceled != 2 || edge.Failed != 1 || !edge.LastOK || edge.LastAt == 0 || edge.RequestsPerSecond <= 0 ||
 		len(edge.Failures) != 1 || edge.Failures[0].TraceID != "trace-topology" || edge.Failures[0].Error != "backend unavailable" {
 		t.Fatalf("unexpected call counts or failure details: %+v", edge)
 	}
@@ -286,7 +293,7 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 	}
 	live, err := cast.FromJSON[collector.CallTopology]([]byte(strings.TrimPrefix(scanner.Text(), "data: ")))
 	stream.Body.Close()
-	if err != nil || len(live.Edges) != 1 || live.Edges[0].Success != 2 || live.Edges[0].Failed != 1 {
+	if err != nil || len(live.Edges) != 1 || live.Edges[0].Canceled != 2 || !live.Edges[0].LastOK || live.Edges[0].Success != 2 || live.Edges[0].Failed != 1 {
 		t.Fatalf("unexpected live topology: %+v, %v", live, err)
 	}
 	restarted := httptest.NewServer(&collector.Server{Dir: dir, ReadToken: reader})
@@ -300,5 +307,26 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 		}
 
 		t.Fatalf("last result was not retained independently of traffic: %+v %v", retained, err)
+	}
+}
+
+func TestLegacyCanceledTopologyCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	snapshot := `[{"from":"frontend","to":"backend","lastAt":10000000001,"lastFailure":10,"lastFailureDetail":{"time":10,"error":"context canceled"}}]`
+	if err := file.Write(filepath.Join(dir, "call-topology.json"), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	reader := safe.NewSafeBufAndErase([]byte("topology reader"))
+	defer reader.Close()
+	server := httptest.NewServer(&collector.Server{Dir: dir, ReadToken: reader})
+	defer server.Close()
+	now := time.Now().Unix()
+	result, err := (collector.Client{URL: server.URL, Token: reader}).CallTopology(context.Background(), []string{"frontend"}, now-60, now)
+	if err != nil || len(result.Edges) != 1 {
+		t.Fatal(result, err)
+	}
+	edge := result.Edges[0]
+	if edge.LastAt != 0 || edge.LastFailure != 0 || edge.LastFailureDetail != nil || edge.LastOK || edge.Failed != 0 || edge.Canceled != 0 {
+		t.Fatalf("stale cancellation: %+v", edge)
 	}
 }

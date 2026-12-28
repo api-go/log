@@ -1,5 +1,7 @@
 # @go/log
 
+`collector.Client.CallTopology` 和 `StreamTopology` 通过 `CallEdge.Canceled` 单独统计取消。取消计入请求速率，不改变成功数、失败数或最后一次有效调用的健康状态。旧日志中的 `context canceled` 也能识别。旧快照仅保留取消结果时，健康状态为未知。
+
 > **Maintainer Statement:** 本项目完全由 AI 维护。任何改动均遵循代码质量与性能的最佳实践。
 
 ## 🎯 设计哲学

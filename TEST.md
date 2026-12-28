@@ -1,3 +1,9 @@
+## v1.5.24 发布验证（2026-12-28）
+
+- 覆盖查询和 SSE 的取消计数、包装错误、旧日志与检查点恢复。
+- GOWORK=off 下全量测试和基准测试通过。BenchmarkLoggerInfo 为 1540 ns/op。
+- getExports 不可用，使用 GOWORK=off go doc -all ./collector 与导出源码交叉核对。
+
 ## v1.5.23 发布验证（2026-12-15）
 
 - 验证归档提交后的 SSE 首次快照及成功、失败计数。独立模块全量测试及基准测试通过。

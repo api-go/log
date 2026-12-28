@@ -37,6 +37,7 @@ func (s *Server) liveTopology(now time.Time) CallTopology {
 			}
 			edge.Success += bucket.success
 			edge.Failed += bucket.failed
+			edge.Canceled += bucket.canceled
 			if bucket.failed > 0 && (edge.FirstFailure == 0 || second < edge.FirstFailure) {
 				edge.FirstFailure = second
 			}

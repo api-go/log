@@ -1,5 +1,7 @@
 # @go/log
 
+`collector.Client.CallTopology` and `StreamTopology` report cancellations in `CallEdge.Canceled`. They count toward request rate and leave success, failure and health unchanged. Legacy `context canceled` records are recognized. Health is unknown if an old snapshot retains only a cancellation.
+
 Meta-driven structured logging with trace IDs, redaction and asynchronous output.
 
 File output now defaults to independent gzip members plus one per-file `.dict` pool. Always move, archive and delete both files together. This is a versioned log format: use logv or the application's built-in log command; zcat is unsupported. `Config.NoCompress` retains legacy plaintext JSONL. Console and custom writers are unchanged.

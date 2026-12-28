@@ -25,6 +25,7 @@ type CallEdge struct {
 	From              string
 	To                string
 	Success           int
+	Canceled          int
 	Failed            int
 	FirstFailure      int64
 	LastFailure       int64
@@ -42,7 +43,7 @@ type CallTopology struct {
 	Edges   []*CallEdge
 }
 
-type callBucket struct{ success, failed int }
+type callBucket struct{ success, failed, canceled int }
 
 func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[string]any, recentFrom int64, trackWindow bool) {
 	if !strings.EqualFold(cast.String(fields["LogType"]), "call") {
@@ -54,7 +55,9 @@ func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[
 	}
 	status := cast.Int(fields["Status"])
 	message := cast.String(fields["Error"])
-	if status == 0 && message == "" {
+	// Older callers only recorded the error text. Never mask HTTP failures.
+	canceled := status < 400 && (cast.Bool(fields["Canceled"]) || message == context.Canceled.Error())
+	if status == 0 && message == "" && !canceled {
 		return
 	}
 	key := [2]string{app, target}
@@ -68,7 +71,7 @@ func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[
 	if at <= 0 {
 		at = event.Time * int64(time.Second)
 	}
-	if at >= edge.LastAt {
+	if !canceled && at >= edge.LastAt {
 		edge.LastAt, edge.LastOK = at, ok
 	}
 	if event.Time >= recentFrom {
@@ -82,12 +85,18 @@ func addCall(edges map[[2]string]*CallEdge, app string, event Event, fields map[
 			edge.buckets = make(map[int64]callBucket)
 		}
 		bucket := edge.buckets[event.Time]
-		if ok {
+		if canceled {
+			bucket.canceled++
+		} else if ok {
 			bucket.success++
 		} else {
 			bucket.failed++
 		}
 		edge.buckets[event.Time] = bucket
+	}
+	if canceled {
+		edge.Canceled++
+		return
 	}
 	if ok {
 		edge.Success++
@@ -139,6 +148,14 @@ func (s *Server) loadTopologyLocked() {
 		return
 	}
 	for _, edge := range edges {
+		// Old snapshots retained only the last failure. An earlier outcome
+		// cannot be inferred when that failure was a cancellation.
+		if f := edge.LastFailureDetail; f != nil && f.Status < 400 && f.Error == context.Canceled.Error() {
+			if !edge.LastOK && edge.LastAt/int64(time.Second) == f.Time {
+				edge.LastAt = 0
+			}
+			edge.LastFailure, edge.LastFailureDetail = 0, nil
+		}
 		if validApp.MatchString(edge.From) && validApp.MatchString(edge.To) {
 			s.topology[[2]string{edge.From, edge.To}] = &edge
 		}
@@ -183,6 +200,7 @@ func (s *Server) recordTopology(edges map[[2]string]*CallEdge, now time.Time) {
 			bucket := edge.buckets[second]
 			bucket.success += deltaBucket.success
 			bucket.failed += deltaBucket.failed
+			bucket.canceled += deltaBucket.canceled
 			edge.buckets[second] = bucket
 		}
 		edge.Failures = append(edge.Failures, delta.Failures...)
