@@ -61,6 +61,27 @@ func (s *Server) liveTopology(now time.Time) CallTopology {
 	return result
 }
 
+// LatestTopology reads the same five-minute snapshot as StreamTopology.
+// Include bounds so older servers can still answer from their archives.
+func (c Client) LatestTopology(ctx context.Context, apps []string) (CallTopology, error) {
+	end := time.Now().Unix() + 1
+	q := url.Values{"scope": apps, "live": {"1"}, "from": {cast.String(end - topologyWindow)}, "to": {cast.String(end)}, "limit": {cast.String(MaxRecentLogs)}}
+	var result CallTopology
+	err := c.call(ctx, http.MethodGet, "/topology?"+q.Encode(), nil, nil, &result)
+	return result, err
+}
+
+func (s *Server) scopedTopology(now time.Time, apps map[string]bool) CallTopology {
+	snapshot := s.liveTopology(now)
+	scoped := CallTopology{Partial: snapshot.Partial, Edges: make([]*CallEdge, 0)}
+	for _, edge := range snapshot.Edges {
+		if apps[edge.From] {
+			scoped.Edges = append(scoped.Edges, edge)
+		}
+	}
+	return scoped
+}
+
 func (s *Server) streamTopology(w http.ResponseWriter, r *http.Request) {
 	scope := r.URL.Query()["scope"]
 	if len(scope) == 0 || len(scope) > 1000 {
@@ -74,6 +95,10 @@ func (s *Server) streamTopology(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apps[app] = true
+	}
+	if r.URL.Path == "/topology" {
+		respond(w, s.scopedTopology(time.Now(), apps))
+		return
 	}
 	s.topologyMu.Lock()
 	if s.topologyStreams == nil {
@@ -98,13 +123,7 @@ func (s *Server) streamTopology(w http.ResponseWriter, r *http.Request) {
 	lastWrite := time.Time{}
 	for {
 		now := time.Now()
-		snapshot := s.liveTopology(now)
-		scoped := CallTopology{Partial: snapshot.Partial, Edges: make([]*CallEdge, 0)}
-		for _, edge := range snapshot.Edges {
-			if apps[edge.From] {
-				scoped.Edges = append(scoped.Edges, edge)
-			}
-		}
+		scoped := s.scopedTopology(now, apps)
 		data, err := cast.ToJSONBytes(scoped)
 		if err != nil {
 			return

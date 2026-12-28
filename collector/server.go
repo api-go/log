@@ -100,7 +100,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		if r.URL.Path == "/topology-stream" {
+		if r.URL.Path == "/topology-stream" || (r.URL.Path == "/topology" && r.URL.Query().Get("live") == "1") {
 			s.streamTopology(w, r)
 		} else if r.URL.Path == "/tail" {
 			s.tail(w, r)

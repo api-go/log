@@ -1,3 +1,7 @@
+## [v1.5.25] - 2026-12-28
+
+- 新增 LatestTopology 和 /topology?live=1，复用 SSE 快照与应用范围过滤，保留旧版归档查询兼容性。
+
 ## [v1.5.24] - 2026-12-28
 
 `collector.Client.CallTopology` 和 `StreamTopology` 通过 `CallEdge.Canceled` 单独统计取消。取消计入请求速率，不改变成功数、失败数或最后一次有效调用的健康状态。旧日志中的 `context canceled` 也能识别。旧快照仅保留取消结果时，健康状态为未知。

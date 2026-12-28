@@ -281,6 +281,17 @@ func TestCallTopologyReadsCommittedCalls(t *testing.T) {
 		len(edge.Failures) != 1 || edge.Failures[0].TraceID != "trace-topology" || edge.Failures[0].Error != "backend unavailable" {
 		t.Fatalf("unexpected call counts or failure details: %+v", edge)
 	}
+	snapshot, err := client.LatestTopology(ctx, []string{"frontend"})
+	if err != nil || !snapshot.Partial || len(snapshot.Edges) != 1 || snapshot.Edges[0].Canceled != 2 || snapshot.Edges[0].Failed != 1 || snapshot.Edges[0].Success != 2 {
+		t.Fatalf("live counts: %+v %v", snapshot, err)
+	}
+	other, err := client.LatestTopology(ctx, []string{"unrelated"})
+	if err != nil || len(other.Edges) != 0 {
+		t.Fatalf("scope: %+v %v", other, err)
+	}
+	if _, err = client.LatestTopology(ctx, nil); err == nil {
+		t.Fatal("accepted empty scope")
+	}
 	stream, err := client.StreamTopology(ctx, []string{"frontend"})
 	if err != nil {
 		t.Fatal(err)
