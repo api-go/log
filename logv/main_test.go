@@ -26,7 +26,7 @@ func TestProcessRejectsLogLineOverLimit(t *testing.T) {
 	if err == nil {
 		t.Fatal("process accepted a line over the configured limit")
 	}
-	if !strings.Contains(err.Error(), "maximum log line size 16 MiB") {
+	if !strings.Contains(err.Error(), "maximum log line size 30 MiB") {
 		t.Fatalf("error does not describe the configured limit: %v", err)
 	}
 }

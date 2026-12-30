@@ -24,7 +24,7 @@ var archiveCompressors = sync.Pool{New: func() any { writer, _ := gzip.NewWriter
 const archiveMagic = "APIGOLG1"
 const dictLimit = 16384
 const dictByteLimit = 8 << 20
-const maxArchiveLine = 16 << 20
+const maxArchiveLine = MaxLineBytes
 const maxArchiveBlock = 32 << 20
 const archiveExtraSize = 36
 
@@ -218,7 +218,7 @@ func (d *archiveDictionary) decode(data []byte) ([]byte, error) {
 			return nil, errors.New("unknown archive token")
 		}
 		if len(out) > maxArchiveLine {
-			return nil, errors.New("decoded log line exceeds 16 MiB")
+			return nil, errors.New("decoded log line exceeds reader limit")
 		}
 	}
 	return out, nil
@@ -273,6 +273,10 @@ func writeArchiveBlock(fp, dictFP *os.File, d *archiveDictionary, lines [][]byte
 	var payload, additions bytes.Buffer
 	for _, line := range lines {
 		encoded := d.encode(line, &additions)
+		// Dictionary tokens can cost more than a literal for many short strings.
+		if len(encoded) > len(line)+5 {
+			encoded = append(binary.LittleEndian.AppendUint32([]byte{0}, uint32(len(line))), line...)
+		}
 		_ = binary.Write(&payload, binary.LittleEndian, uint32(len(encoded)))
 		payload.Write(encoded)
 	}

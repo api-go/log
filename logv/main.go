@@ -13,7 +13,7 @@ import (
 	"github.com/api-go/log"
 )
 
-const maxLogLineSize = 16 * 1024 * 1024
+const maxLogLineSize = log.MaxLineBytes + 1
 
 func main() {
 	os.Exit(run())

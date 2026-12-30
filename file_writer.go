@@ -13,6 +13,7 @@ import (
 
 // FileWriter 文件写入器
 type FileWriter struct {
+	slot        int // Stable for this destination, including rotation and trace copies.
 	mu          sync.Mutex
 	noCompress  bool
 	dictionary  *archiveDictionary
@@ -50,16 +51,29 @@ func (f *FileWriter) write(tm time.Time, data []byte) {
 		f.rotateFile(nowSplit)
 	}
 
-	if len(data) > maxArchiveLine {
-		f.lastError = fmt.Errorf("log line exceeds 16 MiB")
+	limit := 0
+	if conf := WriterService.limits.Load(); conf != nil {
+		limit = conf.MaxLineSize
+	}
+	if limit <= 0 || limit > MaxLineBytes {
+		limit = 16 << 20
+	}
+	if len(data) > limit {
+		f.lastError = fmt.Errorf("log line exceeds %d bytes", limit)
 		fmt.Fprintln(os.Stderr, f.lastError)
 		return
 	}
 	if !f.noCompress {
 		if f.fp != nil && f.dictionary != nil {
+			if f.pendingSize+len(data)+9*(len(f.pending)+1) > MaxLineBytes {
+				f.flush()
+				if f.fp == nil {
+					return
+				}
+			}
 			f.pending = append(f.pending, append([]byte(nil), data...))
 			f.pendingSize += len(data)
-			if f.pendingSize >= 64*1024 {
+			if f.pendingSize >= f.threshold() {
 				f.flush()
 			}
 			return
@@ -71,7 +85,10 @@ func (f *FileWriter) write(tm time.Time, data []byte) {
 	if f.bufWriter != nil {
 		_, err := f.bufWriter.Write(data)
 		if err == nil {
-			f.bufWriter.WriteByte('\n') // 追加换行
+			f.bufWriter.WriteByte('\n')
+			if f.bufWriter.Buffered() >= f.threshold() {
+				f.flush()
+			}
 			return
 		}
 	}
@@ -179,7 +196,7 @@ func (f *FileWriter) rotateFile(nowSplit string) {
 	f.fp = fp
 	f.lastSplit = nowSplit
 	if f.noCompress {
-		f.bufWriter = bufio.NewWriterSize(fp, 64*1024)
+		f.bufWriter = bufio.NewWriterSize(fp, f.threshold())
 	}
 }
 
@@ -188,4 +205,22 @@ func (f *FileWriter) Close() {
 	defer f.mu.Unlock()
 	f.flush()
 	f.closeFiles()
+}
+
+// Report an error once per service lifecycle, including the final flush.
+func (f *FileWriter) closeAndReport() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.flush()
+	f.closeFiles()
+	err := f.lastError
+	f.lastError = nil
+	return err
+}
+
+func (f *FileWriter) threshold() int {
+	if conf := WriterService.limits.Load(); conf != nil && conf.FlushSize > 0 && conf.FlushSize <= MaxLineBytes {
+		return conf.FlushSize
+	}
+	return 64 << 10
 }

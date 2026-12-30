@@ -24,6 +24,9 @@ func init() {
 
 func setDefaultLogger(conf Config) {
 	DefaultLogger = NewLogger(conf)
+	if !WriterService.Running.Load() {
+		WriterService.limits.Store(DefaultLogger.config)
+	}
 	DefaultLogger.RedirectStdLog()
 }
 
@@ -32,7 +35,7 @@ func setDefaultLogger(conf Config) {
 func SetDefaultConfig(conf Config) {
 	defaultConfig = conf
 	finalConfig := normalizeConfig(loadDefaultConfig())
-	if DefaultLogger != nil && DefaultLogger.config == finalConfig {
+	if DefaultLogger != nil && *DefaultLogger.config == finalConfig {
 		return
 	}
 	setDefaultLogger(finalConfig)

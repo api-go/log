@@ -45,7 +45,7 @@ func LogPath(conf Config, now time.Time) (string, error) {
 }
 
 // DefaultConfig returns the default logger's effective configuration.
-func DefaultConfig() Config { return DefaultLogger.config }
+func DefaultConfig() Config { return *DefaultLogger.config }
 
 func formatQueryLine(line []byte, opts QueryOptions, meta map[string][]MetaField) string {
 	return formatQueryLineMarked(line, opts, meta, nil)
@@ -88,7 +88,7 @@ func formatQueryLineMarked(line []byte, opts QueryOptions, meta map[string][]Met
 // FormatStream formats uncompressed log lines without owning either stream.
 func FormatStream(ctx context.Context, input io.Reader, output io.Writer, opts QueryOptions) error {
 	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 64*1024), maxArchiveLine)
+	scanner.Buffer(make([]byte, 64*1024), maxArchiveLine+1)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -327,8 +327,8 @@ func queryPlain(ctx context.Context, fp *os.File, output io.Writer, opts QueryOp
 		for {
 			part, e := reader.ReadSlice('\n')
 			line = append(line, part...)
-			if len(line) > maxArchiveLine {
-				return offset, errors.New("log line exceeds 16 MiB")
+			if len(bytes.TrimSuffix(line, []byte{'\n'})) > maxArchiveLine {
+				return offset, errors.New("log line exceeds reader limit")
 			}
 			err = e
 			if !errors.Is(e, bufio.ErrBufferFull) {

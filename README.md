@@ -94,7 +94,7 @@ export LOG_FILE=console
 
 文件输出默认实时分块压缩，产生 `file[.split].gz` 与同名去除 `.gz` 后缀的 `.dict`。两者必须一起复制、归档和删除；每份文件的独立有界字典在重复字符串第二次出现时建立引用。字典携带身份校验和创建时的日志模型元数据。使用本包工具读取，不支持 zcat。设置 `NoCompress: true`（配置键 `noCompress`）保留原有明文 JSONL 输出及文件名。
 
-每块最多累计约 64 KiB 原始日志（单条最大 16 MiB），运行中的后台服务每 200ms 刷新，启动前/停止后同步写入。字典更新先同步落盘再追加引用它的压缩块；日志刷新不等于 fsync。重启修复不完整尾块，完整块校验失败则报错。单个文件只允许一个进程写入。动态注册日志类型应在首次写入文件前完成；模型布局变化请换新文件。
+默认每累计 64 KiB 原始日志或每 200ms 刷新一次（单条写入默认最多 16 MiB），启动前/停止后同步写入。字典更新先同步落盘再追加引用它的压缩块；日志刷新不等于 fsync。重启修复不完整尾块，完整块校验失败则报错。单个文件只允许一个进程写入。动态注册日志类型应在首次写入文件前完成；模型布局变化请换新文件。
 
 ```sh
 logv logs/app.log.20261112.gz
@@ -151,7 +151,7 @@ server log -cat logs/app.log.20261112.gz
     *   **安装**: `go install github.com/api-go/log/logv@latest`
     *   **使用**: `tail -f app.log | logv` 或 `tail -f app.log | logv -json`。
     *   `logv` 从当前目录加载 `.log.meta.json`；基础 Meta 会与应用已有业务 Meta 合并，不会覆盖业务日志类型。
-    *   单条日志最大支持 16 MiB；超过限制时会返回非零退出码并报告读取错误。
+    *   单条日志读取最大支持 30 MiB；超过限制时会返回非零退出码并报告读取错误。
 
 ### 自定义日志扩展 (规范)
 
@@ -262,3 +262,35 @@ Release v1.5.21: verified with published dependencies and GOWORK=off; all tempor
 ### 调用拓扑 SSE
 
 `collector.Client.StreamTopology(ctx, apps)` 订阅指定应用的调用拓扑。首次连接和重连返回当前快照，后续在快照变化时发送 `topology` 事件。采集器重启后的首个五分钟窗口标为部分统计。
+
+### 共享队列与过载处理
+
+```yaml
+log:
+  workers: 0  # 自动选择，最多 4 个
+  queueSize: 10000
+  overflow: drop
+  flushInterval: 200ms
+  flushSize: 65536
+  maxLineSize: 16777216
+```
+
+WriterService 启动时读取全局配置。QueueSize 的单位为条，FlushSize 和 MaxLineSize 的单位为字节。两个字节上限最高为 30 MiB，写入超过 16 MiB 的单条记录前须先升级读取端。NewLogger 不创建队列或后台任务，忽略实例上的容量、刷新及单条限制。服务未启动时文件同步写入。
+
+```go
+events := log.NewLogger(log.Config{File: "logs/events", Overflow: "block"})
+events.AddSensitive("customerKey")
+events.Info("update", "data", record)
+```
+
+- Overflow 留空继承全局策略。drop 满时立即丢弃并累计到 log.GetDroppedLogs()。block 满时等待入队，可能增加业务延迟，不保证故障时持久化。同一 worker 上的慢文件会使其他文件等待。自定义 Writer 不得递归向阻塞队列写入。
+- 每个 Logger 可通过 AddSensitive 追加字段，已派生的 Trace Logger 同步生效。log.AddSensitive 用于默认 Logger。仅影响后续序列化，替换 Logger 后需重新注册。请传入结构化对象，字符串由调用方脱敏。自定义 Writer 应使用脱敏后的 data，原始 entry 仅在回调期间有效。
+
+### 多文件并发写入
+
+- `workers` 仅由 WriterService 启动时读取。默认 0 表示取 4、GOMAXPROCS、queueSize 三者的最小值。可指定 1–256，实际数量不会超过 queueSize。设为 1 使用单协程通道。
+- 所有 worker 共用 queueSize 个排队位置，空位可由任一文件使用。正在处理的批次、每个文件的压缩缓冲和字典单独占用内存。容量耗尽时仍会影响所有文件。
+- 文件按首次注册顺序轮流分配给 worker。相同目标和轮转配置复用写入器，按成功入队顺序写入。并发请求的开始时间不决定入队顺序，不承诺跨文件全局顺序。同一文件请使用一致的格式、路径和轮转配置。自定义 Writer 和控制台由第一个 worker 串行处理。
+- Worker 各自刷新所负责的文件。Stop 等待全部队列排空后关闭文件。通过 `WriterService.Status()` 查看排队条数、全局容量、worker 数和累计丢弃量。旧的 LogChannel 字段只在单 worker 下有效。
+
+v1.5.26 起，使用 WriterService.Status 查看共享队列状态。

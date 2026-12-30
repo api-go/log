@@ -1,3 +1,10 @@
+## [v1.5.26] - 2026-12-30
+
+- WriterService 按文件并行写入，全局共享队列容量。同一文件保持入队顺序。默认使用最多 4 个 worker，设为 1 可切回单协程。多 worker 下请使用 Status 获取队列信息，LogChannel 只用于单协程。
+- WriterService 统一管理队列容量、刷新间隔、刷新阈值和单条文件记录限制。NewLogger 可覆盖全局 drop/block 策略。
+- AddSensitive 支持向 Logger 及其 Trace 副本追加脱敏字段。修复异步对象过早回收和 Elasticsearch 输出绕过脱敏的问题。
+- 单条默认写入限制保持 16 MiB，可配置至 30 MiB。超过 16 MiB 前请先升级读取端。
+
 ## [v1.5.25] - 2026-12-28
 
 - 新增 LatestTopology 和 /topology?live=1，复用 SSE 快照与应用范围过滤，保留旧版归档查询兼容性。

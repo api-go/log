@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/api-go/cast"
@@ -64,14 +67,13 @@ func SetStdLogOutput(w io.Writer) {
 }
 
 type Logger struct {
-	config        Config
-	level         LevelType
-	file          *FileWriter
-	writer        Writer
-	truncations   []string
-	sensitive     map[string]bool
-	sensitiveKeys []string
-	traceId       string
+	config      *Config
+	level       LevelType
+	file        *FileWriter
+	writer      Writer
+	truncations []string
+	keys        *atomic.Pointer[[]string]
+	traceId     string
 }
 
 var (
@@ -99,24 +101,31 @@ func normalizeConfig(conf Config) Config {
 	return conf
 }
 
-func NewLogger(conf Config) *Logger {
-	conf = normalizeConfig(conf)
-
-	logger := Logger{
-		truncations: cast.Split(conf.Truncations, ","),
-		traceId:     id.Get10Bytes14MPerSecond(),
-	}
-
-	if len(conf.Sensitive) > 0 {
-		logger.sensitive = make(map[string]bool)
-		ss := cast.Split(conf.Sensitive, ",")
-		for _, v := range ss {
-			f := fixField(v)
-			logger.sensitive[f] = true
-			logger.sensitiveKeys = append(logger.sensitiveKeys, f)
+// AddSensitive extends the field set for this logger and all its trace copies.
+func (logger *Logger) AddSensitive(fields ...string) {
+	for {
+		prev := logger.keys.Load()
+		next := slices.Clone(*prev)
+		for _, v := range fields {
+			k := fixField(strings.TrimSpace(v))
+			if k != "" && !slices.Contains(next, k) {
+				next = append(next, k)
+			}
+		}
+		if len(next) == len(*prev) || logger.keys.CompareAndSwap(prev, &next) {
+			return
 		}
 	}
+}
+func AddSensitive(fields ...string) { DefaultLogger.AddSensitive(fields...) }
 
+// NewLogger reuses the process-wide writer and its file destinations.
+func NewLogger(conf Config) *Logger {
+	service := WriterService
+	conf = normalizeConfig(conf)
+	logger := Logger{keys: new(atomic.Pointer[[]string]), truncations: cast.Split(conf.Truncations, ","), traceId: id.Get10Bytes14MPerSecond()}
+	logger.keys.Store(new([]string))
+	logger.AddSensitive(cast.Split(conf.Sensitive, ",")...)
 	switch strings.ToLower(conf.Level) {
 	case "debug":
 		logger.level = DEBUG
@@ -134,26 +143,42 @@ func NewLogger(conf Config) *Logger {
 			if m, ok := writerMakers[writerName]; ok {
 				if w := m(&conf); w != nil {
 					logger.writer = w
-					WriterService.WriterLock.Lock()
-					cur := WriterService.Writers.Load().([]Writer)
+
+					service.WriterLock.Lock()
+					cur := service.Writers.Load().([]Writer)
 					newW := append(cur, w)
-					WriterService.Writers.Store(newW)
-					WriterService.WriterLock.Unlock()
+					service.Writers.Store(newW)
+					service.WriterLock.Unlock()
 				}
 			}
 		} else {
 			file.EnsureParentDir(conf.File)
-			WriterService.FilesLock.Lock()
+			service.FilesLock.Lock()
 			key := fmt.Sprintf("%s\x00%s\x00%t", conf.File, conf.SplitTag, conf.NoCompress)
-			logger.file = WriterService.Files[key]
+			logger.file = service.Files[key]
 			if logger.file == nil {
-				logger.file = &FileWriter{fileName: conf.File, splitTag: conf.SplitTag, noCompress: conf.NoCompress}
-				WriterService.Files[key] = logger.file
+				// Keep original registry keys, but share the queue and handle for
+				// relative/absolute names and the optional compressed suffix.
+				path, err := filepath.Abs(conf.File)
+				if err != nil {
+					path = filepath.Clean(conf.File)
+				}
+				if conf.SplitTag == "" && !conf.NoCompress && !strings.HasSuffix(path, ".gz") {
+					path += ".gz"
+				}
+				target := fmt.Sprintf("%s\x00%s\x00%t", path, conf.SplitTag, conf.NoCompress)
+				logger.file = service.destinations[target]
+				if logger.file == nil {
+					logger.file = &FileWriter{slot: len(service.ordered), fileName: conf.File, splitTag: conf.SplitTag, noCompress: conf.NoCompress}
+					service.destinations[target] = logger.file
+					service.ordered = append(service.ordered, logger.file)
+				}
+				service.Files[key] = logger.file
 			}
-			WriterService.FilesLock.Unlock()
+			service.FilesLock.Unlock()
 		}
 	}
-	logger.config = conf
+	logger.config = &conf
 	return &logger
 }
 
@@ -162,36 +187,20 @@ func (logger *Logger) Log(entry LogEntry) {
 }
 
 func (logger *Logger) asyncWrite(entry LogEntry) {
-	buf := Marshal(entry, logger.sensitiveKeys)
-	logger.writeBuf(entry, buf)
-	putEntry(entry)
-}
-
-func (logger *Logger) writeBuf(entry LogEntry, buf []byte) {
-	if WriterService.Running.Load() {
-		writeAsync(logPayload{
-			entry:  entry,
-			buf:    buf,
-			writer: logger.writer,
-			file:   logger.file,
-		})
-		return
-	}
-
-	if logger.writer != nil {
-		logger.writer.Log(entry, buf)
-	} else if logger.file != nil {
-		WriterService.FilesLock.RLock()
-		if WriterService.Running.Load() {
-			WriterService.FilesLock.RUnlock()
-			writeAsync(logPayload{entry: entry, buf: buf, file: logger.file})
-			return
-		}
-		logger.file.writeSync(time.Now(), buf)
-		WriterService.FilesLock.RUnlock()
+	var buf []byte
+	keys := *logger.keys.Load()
+	if _, ok := logger.writer.(*esWriter); ok {
+		buf, _ = marshalObject(entry, keys)
 	} else {
-		fmt.Println(Viewable(string(buf)))
+		buf = Marshal(entry, keys)
 	}
+	payload := logPayload{buf: buf, writer: logger.writer, file: logger.file}
+	if _, es := logger.writer.(*esWriter); logger.writer != nil && !es {
+		payload.entry = entry
+	} else {
+		putEntry(entry)
+	}
+	WriterService.submit(payload, logger.config.Overflow)
 }
 
 func (logger *Logger) FillBase(base *BaseLog, logType string) {
@@ -294,7 +303,9 @@ func (logger *Logger) Error(message string, extra ...any) {
 }
 
 func (logger *Logger) SetName(name string) {
-	logger.config.Name = name
+	conf := *logger.config
+	conf.Name = name
+	logger.config = &conf
 }
 
 func (logger *Logger) SetLevel(level LevelType) {

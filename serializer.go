@@ -169,24 +169,7 @@ func writeValue(buf *bytes.Buffer, v reflect.Value, fieldName string, sensitiveK
 			buf.WriteString("false")
 		}
 	default:
-		// Resolve the concrete JSON paths before handing complex values to cast.
-		// cast intentionally matches exact paths; log's Sensitive contract is
-		// case- and separator-insensitive, including nested maps and structs.
-		var b []byte
-		if len(sensitiveKeys) == 0 {
-			b, _ = cast.ToJSONBytes(v.Interface())
-		} else if castNormalizesSensitiveFields {
-			b, _ = cast.ToJSONDesensitizeBytes(v.Interface(), sensitiveKeys)
-		} else {
-			// Compatibility fallback for cast versions that only match exact
-			// paths. Newer cast releases normalize in their single-pass encoder.
-			matched := collectSensitivePaths(v, sensitiveKeys)
-			if len(matched) == 0 {
-				b, _ = cast.ToJSONBytes(v.Interface())
-			} else {
-				b, _ = cast.ToJSONDesensitizeBytes(v.Interface(), matched)
-			}
-		}
+		b, _ := marshalObject(v.Interface(), sensitiveKeys)
 		if len(b) == 0 {
 			buf.WriteString("null")
 		} else {
@@ -328,4 +311,15 @@ func writeString(buf *bytes.Buffer, s string) {
 		}
 	}
 	buf.WriteByte('"')
+}
+
+// marshalObject keeps structured sinks on the same field matching contract.
+func marshalObject(value any, keys []string) ([]byte, error) {
+	if len(keys) > 0 && !castNormalizesSensitiveFields {
+		keys = collectSensitivePaths(reflect.ValueOf(value), keys)
+	}
+	if len(keys) == 0 {
+		return cast.ToJSONBytes(value)
+	}
+	return cast.ToJSONDesensitizeBytes(value, keys)
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,15 +27,25 @@ type logPayload struct {
 
 // writerService manages the background writing of log entries.
 type writerService struct {
+	lifecycle  sync.Mutex
+	submitMu   sync.RWMutex
+	interval   time.Duration
+	block      bool
+	limits     atomic.Pointer[Config]
 	Running    atomic.Bool
 	StopChan   chan struct{}
-	LogChannel chan logPayload
+	LogChannel chan logPayload // Single-worker fast path.
+	pool       *workerQueue
+	count      int
+	workers    sync.WaitGroup
 	Dropped    atomic.Uint64
 	Writers    atomic.Value // []Writer
 	WriterLock sync.Mutex
 
-	Files     map[string]*FileWriter
-	FilesLock sync.RWMutex
+	Files        map[string]*FileWriter
+	destinations map[string]*FileWriter
+	ordered      []*FileWriter
+	FilesLock    sync.RWMutex
 }
 
 var (
@@ -43,8 +55,8 @@ var (
 
 func newWriterService() *writerService {
 	service := &writerService{
-		LogChannel: make(chan logPayload, 10000),
-		Files:      make(map[string]*FileWriter),
+		Files:        make(map[string]*FileWriter),
+		destinations: make(map[string]*FileWriter),
 	}
 	service.Writers.Store([]Writer{})
 	return service
@@ -67,25 +79,49 @@ func init() {
 	})
 }
 
-// writeAsync 异步写入日志
-func writeAsync(payload logPayload) {
-	defer func() {
-		recover()
-	}()
-	if !WriterService.Running.Load() {
-		return
-	}
-	select {
-	case WriterService.LogChannel <- payload:
-	default:
-		// 丢弃或处理过载
-		dropped := WriterService.Dropped.Add(1)
-		if dropped%1000 == 1 {
-			if DefaultLogger != nil {
-				// 注意：这里可能会产生递归调用，但 select default 保证了不会死锁
-				DefaultLogger.Error(fmt.Sprintf("log channel full, dropped %d logs", dropped))
+func (s *writerService) submit(p logPayload, overflow string) {
+	s.submitMu.RLock()
+	if s.Running.Load() {
+		block := overflow == "block" || overflow != "drop" && s.block
+		var accepted bool
+		if s.pool != nil {
+			accepted = s.pool.push(p, block)
+		} else if block {
+			s.LogChannel <- p
+			accepted = true
+		} else {
+			select {
+			case s.LogChannel <- p:
+				accepted = true
+			default:
 			}
 		}
+		if accepted {
+			s.submitMu.RUnlock()
+			return
+		}
+	} else {
+		if p.file != nil {
+			if drain := s.StopChan; drain != nil {
+				s.submitMu.RUnlock()
+				<-drain
+				s.submit(p, overflow)
+				return
+			}
+			p.file.writeSync(time.Now(), p.buf)
+			s.submitMu.RUnlock()
+			return
+		}
+		s.submitMu.RUnlock()
+		s.processLog(p)
+		return
+	}
+	s.submitMu.RUnlock()
+	if p.entry != nil {
+		putEntry(p.entry)
+	}
+	if n := s.Dropped.Add(1); n%1000 == 1 {
+		fmt.Fprintln(os.Stderr, "log queue unavailable, dropped", n)
 	}
 }
 
@@ -96,32 +132,75 @@ func GetDroppedLogs() uint64 {
 
 // Start implements starter.Service interface.
 func (s *writerService) Start(_ context.Context, _ *Logger) error {
-	s.FilesLock.Lock()
-	defer s.FilesLock.Unlock()
-	if !s.Running.CompareAndSwap(false, true) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.submitMu.Lock()
+	defer s.submitMu.Unlock()
+	if s.Running.Load() {
 		return nil
 	}
-	s.LogChannel = make(chan logPayload, 10000)
+	conf := DefaultConfig()
+	if e := conf.validateWriter(); e != nil {
+		return e
+	}
+	s.block = conf.Overflow == "block"
+	s.limits.Store(&conf)
+	size := conf.QueueSize
+	if size == 0 {
+		size = 10000
+	}
+	s.interval = time.Duration(conf.FlushInterval)
+	if s.interval == 0 {
+		s.interval = 200 * time.Millisecond
+	}
+	count := conf.Workers
+	if count == 0 {
+		count = min(4, runtime.GOMAXPROCS(0))
+	}
+	count = min(size, count)
+	s.count = count
+	if count == 1 {
+		s.LogChannel = make(chan logPayload, size)
+	} else {
+		s.LogChannel = nil
+		s.pool = newWorkerQueue(count, size)
+	}
 	s.StopChan = make(chan struct{})
-	go s.writerRunner()
+	s.Running.Store(true)
+	for i := range count {
+		s.workers.Go(func() { s.writerRunner(i) })
+	}
 	return nil
 }
 
-// Stop implements starter.Service interface.
 func (s *writerService) Stop(_ context.Context) error {
-	if s.Running.CompareAndSwap(true, false) {
-		close(s.LogChannel)
-		if s.StopChan != nil {
-			<-s.StopChan
-			s.StopChan = nil
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.submitMu.Lock()
+	running := s.Running.Swap(false)
+	if running {
+		if s.pool == nil {
+			close(s.LogChannel)
+		} else {
+			s.pool.stop()
 		}
+	}
+	s.submitMu.Unlock()
+	if running {
+		s.workers.Wait()
+		defer func() {
+			s.submitMu.Lock()
+			close(s.StopChan)
+			s.StopChan = nil
+			s.pool = nil
+			s.submitMu.Unlock()
+		}()
 	}
 	s.FilesLock.Lock()
 	defer s.FilesLock.Unlock()
 	var failures []error
-	for _, f := range s.Files {
-		f.Close()
-		if err := f.Err(); err != nil {
+	for _, f := range s.ordered {
+		if err := f.closeAndReport(); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -130,47 +209,52 @@ func (s *writerService) Stop(_ context.Context) error {
 
 // Status implements starter.Service interface.
 func (s *writerService) Status() (string, error) {
+	s.submitMu.RLock()
+	defer s.submitMu.RUnlock()
 	if s.Running.Load() {
-		return fmt.Sprintf("queue: %d, dropped: %d", len(s.LogChannel), s.Dropped.Load()), nil
+		pending, capacity := len(s.LogChannel), cap(s.LogChannel)
+		if s.pool != nil {
+			pending, capacity = s.pool.pending(), s.pool.capacity
+		}
+		return fmt.Sprintf("queue: %d/%d, workers: %d, dropped: %d", pending, capacity, s.count, s.Dropped.Load()), nil
 	}
 	return "stopped", nil
 }
-func (s *writerService) writerRunner() {
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-
-	defer func() {
-		if s.StopChan != nil {
-			close(s.StopChan)
+func (s *writerService) writerRunner(index int) {
+	q := s.LogChannel
+	tick := time.NewTicker(s.interval)
+	defer tick.Stop()
+	defer s.flushWriters(index)
+	if s.pool != nil {
+		var batch [64]logPayload
+		for {
+			select {
+			case <-s.pool.lanes[index].ready:
+				n, done := s.pool.take(index, batch[:])
+				for i := range n {
+					s.processLog(batch[i])
+					batch[i] = logPayload{}
+				}
+				if done {
+					return
+				}
+			case <-tick.C:
+				s.flushWriters(index)
+			}
 		}
-	}()
-
+	}
 	for {
 		select {
-		case payload, ok := <-s.LogChannel:
+		case p, ok := <-q:
 			if !ok {
-				s.flushWriters()
 				return
 			}
-			s.processLog(payload)
-
-			// 尝试批量处理更多日志
-			batchCount := 0
-			for batchCount < 100 {
-				select {
-				case nextPayload, nextOk := <-s.LogChannel:
-					if !nextOk {
-						s.flushWriters()
-						return
-					}
-					s.processLog(nextPayload)
-					batchCount++
-				default:
-					batchCount = 100 // break outer loop
-				}
+			s.processLog(p)
+			for range min(100, len(q)) {
+				s.processLog(<-q)
 			}
-		case <-ticker.C:
-			s.flushWriters()
+		case <-tick.C:
+			s.flushWriters(index)
 		}
 	}
 }
@@ -179,6 +263,7 @@ func (s *writerService) processLog(payload logPayload) {
 	// 精准路由：根据包裹信息决定写入目标
 	if payload.writer != nil {
 		payload.writer.Log(payload.entry, payload.buf)
+		putEntry(payload.entry)
 	} else if payload.file != nil {
 		payload.file.Write(time.Now(), payload.buf)
 	} else {
@@ -187,15 +272,19 @@ func (s *writerService) processLog(payload logPayload) {
 	}
 }
 
-func (s *writerService) flushWriters() {
-	curWriters, _ := s.Writers.Load().([]Writer)
-	for _, w := range curWriters {
-		w.Run()
+func (s *writerService) flushWriters(index int) {
+	// Non-file sinks retain serial Run/Log semantics.
+	if index == 0 {
+		for _, w := range s.Writers.Load().([]Writer) {
+			w.Run()
+		}
 	}
-
+	// Destinations are append-only. Snapshot the slice, never hold the
+	// registry lock across compression or disk I/O.
 	s.FilesLock.RLock()
-	for _, f := range s.Files {
-		f.Run()
-	}
+	files := s.ordered
 	s.FilesLock.RUnlock()
+	for i := index; i < len(files); i += s.count {
+		files[i].Run()
+	}
 }

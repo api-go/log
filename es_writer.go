@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +23,9 @@ type esWriter struct {
 	lock     sync.Mutex
 	queue    []string
 	last     int64
-	client   *http.Client
-	prefix   string
+
+	client *http.Client
+	prefix string
 }
 
 func newESWriter(conf *Config) Writer {
@@ -38,7 +39,7 @@ func newESWriter(conf *Config) Writer {
 	if err != nil {
 		if DefaultLogger != nil {
 			// 这里不能直接调用 DefaultLogger 的方法，防止死循环
-			log.Printf("invalid es url: %s, error: %v", conf.File, err)
+			fmt.Fprintln(os.Stderr, "invalid es url")
 		}
 		return nil
 	}
@@ -77,11 +78,10 @@ func newESWriter(conf *Config) Writer {
 }
 
 func (w *esWriter) Log(entry LogEntry, data []byte) {
-	objBytes, err := cast.ToJSONBytes(entry)
-	if err != nil || len(objBytes) == 0 {
+	if len(data) == 0 {
 		return
 	}
-	dataString := string(objBytes)
+	dataString := string(data)
 
 	w.lock.Lock()
 	w.queue = append(w.queue, w.prefix, dataString)
@@ -111,7 +111,7 @@ func (w *esWriter) Run() {
 
 		req, err := http.NewRequest("POST", w.url, &body)
 		if err != nil {
-			log.Println("es request creation failed", err)
+			fmt.Fprintln(os.Stderr, "es request creation failed", err)
 			return
 		}
 
@@ -122,19 +122,19 @@ func (w *esWriter) Run() {
 
 		res, err := w.client.Do(req)
 		if err != nil {
-			log.Println("es sent failed", err)
+			fmt.Fprintln(os.Stderr, "es sent failed", err)
 			return
 		}
 		defer res.Body.Close()
 
 		result, err := io.ReadAll(res.Body)
 		if err != nil {
-			log.Println("es result read failed", err)
+			fmt.Fprintln(os.Stderr, "es result read failed", err)
 			return
 		}
 
 		if !bytes.Contains(result, responseOkBytes) {
-			log.Printf("es sent errors: %s, data: %s", string(result), body.String())
+			fmt.Fprintln(os.Stderr, "es bulk request failed", res.StatusCode)
 		}
 		w.last = now
 	}

@@ -40,3 +40,13 @@ Release v1.5.21: verified with published dependencies and GOWORK=off; all tempor
 ## Archive collection
 
 Use `github.com/api-go/log/collector` to transfer gzip blocks and dictionary updates. `Client.Run` follows rotating files until its context is cancelled. `Server` acknowledges the persisted cursor, serves recent logs and live Tail, and exposes alerts and call topology. It supports optional daily indexes and rebuilds. Use separate credentials for writing and querying. Read operations retain caller-defined application scope.
+
+### Shared writing and overload
+
+WriterService manages a single global queue budget. Set QueueSize (10000 entries), FlushInterval (200ms), FlushSize (65536 bytes) and MaxLineSize (16 MiB) globally before starting the service. Both byte limits support up to 30 MiB. Upgrade readers before writing lines over 16 MiB. NewLogger does not allocate a queue or start a worker. Its Overflow option inherits the global setting when empty. Use drop (default) to count and discard excess records, or block to wait for space. Slow files can delay other destinations on the same worker. Blocking does not guarantee durability. Avoid recursive logging from a custom writer.
+
+AddSensitive appends field names for future serialization by the logger and its trace copies. Register fields again when replacing the logger. Strings are opaque. Use the masked data in custom writers. The raw entry is valid only during the callback.
+
+Workers defaults to 0 (the minimum of 4, GOMAXPROCS and QueueSize). Explicit values 1–256 are capped by QueueSize. Files are assigned round-robin at registration and retain FIFO order by successful enqueue, including across rotations. Console and custom writers run on worker zero. All files can use any available slot. Active batches, compression buffers and dictionaries use additional memory. A full queue affects all workers. Stop drains all workers. Use WriterService.Status() for aggregate queue metrics. LogChannel is only populated in single-worker mode.
+
+Since v1.5.26, use WriterService.Status to inspect the shared queue.
