@@ -1,5 +1,9 @@
 # @go/log
 
+采集器拆分后，基础模块保留控制台渲染、归档查询和命令接口，不再依赖 shell 或 Bleve。仅采集器使用 Bleve。
+
+使用采集功能的项目执行 `go get github.com/api-go/log@v1.5.27 github.com/api-go/log/collector@v1.5.27`，原 import 路径不变。只写日志或查询本地文件无需安装采集器。
+
 `collector.Client.LatestTopology(ctx, apps)` 一次读取指定来源应用最近五分钟的调用拓扑，应用范围不能为空。与 `StreamTopology` 共用快照，重启后窗口不完整时检查 `Partial`。旧采集器按请求中的时间范围查询归档。
 
 `collector.Client.CallTopology` 和 `StreamTopology` 通过 `CallEdge.Canceled` 单独统计取消。取消计入请求速率，不改变成功数、失败数或最后一次有效调用的健康状态。旧日志中的 `context canceled` 也能识别。旧快照仅保留取消结果时，健康状态为未知。

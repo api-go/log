@@ -1,3 +1,12 @@
+## v1.5.27 模块拆分验证
+
+- GOWORK=off 下 go test -v ./...、go test -bench=. ./... 和 go vet ./... 通过。BenchmarkArchiveWrite 为 7878 ns/op，2826 B/op。异步压测触发队列丢弃提示，吞吐量不代表持久化速度。
+- getExports 不可用，以 go doc -all 和导出源码交叉核对，查询与渲染签名保持兼容。
+
+- 在包含两个模块的工作区，从 log 目录运行 `go test -count=1 -v ./... ./collector/...` 和 `go vet ./... ./collector/...`。根模块的 `./...` 不包含嵌套模块。
+- TestQueryPresentation 覆盖纯文本去色、彩色源码位置、Windows 回退及 Raw 原样输出。
+- `GOWORK=off go list -deps ./...` 和根模块 go.mod 均不应包含 github.com/api-go/shell 或 github.com/blevesearch。
+
 ## v1.5.26 验证
 
 - go mod verify、go vet、go test -count=1 -v ./...、go test -bench=. ./...、go test -race ./... 通过。8 文件、4 worker 为 984.8 ns/op。导出工具不可用，使用 GOWORK=off go doc -all 与导出源码交叉核对。

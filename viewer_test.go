@@ -1,7 +1,9 @@
 package log_test
 
 import (
+	"context"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -226,5 +228,29 @@ func TestPrecisionViewable(t *testing.T) {
 
 	if !strings.Contains(out, "3.14") || strings.Contains(out, "3.141") {
 		t.Errorf("expected 3.14 (precision 2), got: %s", out)
+	}
+}
+
+func TestQueryPresentation(t *testing.T) {
+	const input = "\x1b[1;32mok\x1b[0m main.go:42\n"
+	color := input
+	if runtime.GOOS != "windows" {
+		color = "\x1b[1;32mok\x1b[0m \x1b[45;37mmain.go:42\x1b[0m\n"
+	}
+	for _, tc := range []struct {
+		opts log.QueryOptions
+		want string
+	}{
+		{log.QueryOptions{}, "ok main.go:42\n"},
+		{log.QueryOptions{Color: true}, color},
+		{log.QueryOptions{Raw: true}, input},
+	} {
+		var out strings.Builder
+		if err := log.FormatStream(context.Background(), strings.NewReader(input), &out, tc.opts); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != tc.want {
+			t.Errorf("%+v got %q, want %q", tc.opts, out.String(), tc.want)
+		}
 	}
 }

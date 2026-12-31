@@ -4,13 +4,38 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/api-go/cast"
-	"github.com/api-go/shell"
 )
+
+const (
+	ansiDim           = "2"
+	ansiTimestamp     = "37;1"
+	ansiLabel         = "37;2;3"
+	ansiRed           = "31"
+	ansiGreen         = "32"
+	ansiYellow        = "33"
+	ansiBlue          = "34"
+	ansiMagenta       = "35"
+	ansiCyan          = "36"
+	ansiWarningFrame  = "43;30"
+	ansiExternalFrame = "45;37"
+	ansiErrorFrame    = "41;37"
+)
+
+var ansiMatcher = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+// Keep console and archive output identical, including plain text on Windows.
+func styled(code, text string) string {
+	if runtime.GOOS == "windows" {
+		return text
+	}
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
 
 var errorLineMatcher = regexp.MustCompile(`(\w+\.go:\d+)`)
 var codeFileMatcher = regexp.MustCompile(`(\w+?\.)(go|js)`)
@@ -52,11 +77,11 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 		// Fallback highlight for non-array strings
 		if strings.Contains(line, ".go:") {
 			if strings.Contains(line, "/ssgo/") || strings.Contains(line, "/ssdo/") || strings.Contains(line, "/gojs/") {
-				line = errorLineMatcher.ReplaceAllString(line, shell.BYellow("$1"))
+				line = errorLineMatcher.ReplaceAllString(line, styled(ansiWarningFrame, "$1"))
 			} else if !strings.Contains(line, "/apigo.cc/") {
-				line = errorLineMatcher.ReplaceAllString(line, shell.BMagenta("$1"))
+				line = errorLineMatcher.ReplaceAllString(line, styled(ansiExternalFrame, "$1"))
 			} else if !strings.Contains(line, "/go/src/") {
-				line = errorLineMatcher.ReplaceAllString(line, shell.BRed("$1"))
+				line = errorLineMatcher.ReplaceAllString(line, styled(ansiErrorFrame, "$1"))
 			}
 		}
 		return line
@@ -113,7 +138,7 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 		if i >= len(meta) {
 			// Unmapped trailing values, just print them
 			builder.WriteString(" ")
-			builder.WriteString(shell.Style(shell.Dim, fmt.Sprintf("Index%d:", i)))
+			builder.WriteString(styled(ansiDim, fmt.Sprintf("Index%d:", i)))
 			builder.WriteString(cast.String(v))
 			continue
 		}
@@ -135,7 +160,7 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 				for _, k := range keys {
 					ev := extraMap[k]
 					builder.WriteString("  ")
-					builder.WriteString(shell.Style(shell.TextWhite, shell.Dim, shell.Italic, k+":"))
+					builder.WriteString(styled(ansiLabel, k+":"))
 					appendField(k, ev, renderValue(ev, 0, ""))
 				}
 			}
@@ -145,9 +170,9 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 		if m.Name == "CallStacks" {
 			callStacksList, ok := v.([]any)
 			if ok && len(callStacksList) > 0 {
-				stackColor := shell.TextRed
+				stackColor := ansiRed
 				if strings.Contains(strings.ToLower(logType), "warn") {
-					stackColor = shell.TextYellow
+					stackColor = ansiYellow
 				}
 
 				builder.WriteString("\n")
@@ -166,8 +191,8 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 						vStr = ""
 					}
 					builder.WriteString(" ")
-					builder.WriteString(shell.Style(shell.Dim, vStr))
-					builder.WriteString(shell.Style(stackColor, postfix))
+					builder.WriteString(styled(ansiDim, vStr))
+					builder.WriteString(styled(stackColor, postfix))
 					builder.WriteString("\n")
 				}
 			}
@@ -186,10 +211,10 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 			if builder.Len() > 0 {
 				builder.WriteString(" ")
 			}
-			builder.WriteString(shell.Style(shell.Dim, dateStr))
+			builder.WriteString(styled(ansiDim, dateStr))
 			builder.WriteString(" ")
-			builder.WriteString(shell.White(shell.Bold, timeStr))
-			builder.WriteString(shell.Style(shell.Dim, milliStr))
+			builder.WriteString(styled(ansiTimestamp, timeStr))
+			builder.WriteString(styled(ansiDim, milliStr))
 			continue
 		} else {
 			vStr = renderValue(v, m.Precision, m.Color)
@@ -211,7 +236,7 @@ func viewableMarked(line string, getMeta func(string) []MetaField, mark func(Vie
 			if name == "" {
 				name = m.Name
 			}
-			builder.WriteString(shell.Style(shell.TextWhite, shell.Dim, shell.Italic, name+":"))
+			builder.WriteString(styled(ansiLabel, name+":"))
 		}
 
 		name := m.Name
@@ -290,19 +315,19 @@ func toJSON(line string, getMeta func(string) []MetaField) string {
 func applyColor(text string, color string) string {
 	switch color {
 	case "red":
-		return shell.Red(text)
+		return styled(ansiRed, text)
 	case "cyan":
-		return shell.Cyan(text)
+		return styled(ansiCyan, text)
 	case "blue":
-		return shell.Blue(text)
+		return styled(ansiBlue, text)
 	case "magenta":
-		return shell.Magenta(text)
+		return styled(ansiMagenta, text)
 	case "yellow":
-		return shell.Yellow(text)
+		return styled(ansiYellow, text)
 	case "green":
-		return shell.Green(text)
+		return styled(ansiGreen, text)
 	case "gray":
-		return shell.Style(shell.Dim, text)
+		return styled(ansiDim, text)
 	default:
 		return text
 	}
@@ -346,7 +371,7 @@ func renderValue(v any, precision int, color string) string {
 			// Key is always dim, value is colored
 			vStr := renderValue(val[k], precision, color)
 			if vStr != "" {
-				parts = append(parts, fmt.Sprintf("%s:%s", shell.Style(shell.Dim, k), vStr))
+				parts = append(parts, fmt.Sprintf("%s:%s", styled(ansiDim, k), vStr))
 			}
 		}
 		if len(parts) == 0 {

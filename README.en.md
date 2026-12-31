@@ -1,5 +1,9 @@
 # @go/log
 
+After the split, the base module keeps console rendering, archive queries and command APIs without shell or Bleve. Only the collector requires Bleve.
+
+Collector users can run `go get github.com/api-go/log@v1.5.27 github.com/api-go/log/collector@v1.5.27` without changing imports. Logging and local queries require only the base module.
+
 `collector.Client.CallTopology` and `StreamTopology` report cancellations in `CallEdge.Canceled`. They count toward request rate and leave success, failure and health unchanged. Legacy `context canceled` records are recognized. Health is unknown if an old snapshot retains only a cancellation.
 
 Meta-driven structured logging with trace IDs, redaction and asynchronous output.

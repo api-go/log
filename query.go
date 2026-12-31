@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/api-go/file"
-	"github.com/api-go/shell"
 	"github.com/api-go/timer"
 )
 
@@ -80,7 +79,7 @@ func formatQueryLineMarked(line []byte, opts QueryOptions, meta map[string][]Met
 	}
 	value := viewableMarked(string(line), get, mark)
 	if !opts.Color {
-		value = shell.StripANSI(value)
+		value = ansiMatcher.ReplaceAllString(value, "")
 	}
 	return value
 }

@@ -219,6 +219,18 @@ func TestConfiguredFollowDrainsRotationWithoutRepeatingTailLimit(t *testing.T) {
 	_ = log.WriterService.Stop(nil)
 	conf := log.Config{File: filepath.Join(t.TempDir(), "rotation.log"), SplitTag: "20060102150405"}
 	logger := log.NewLogger(conf)
+	// Start early in a split interval so the initial query sees the seed file.
+	if remaining := time.Until(time.Now().Truncate(time.Second).Add(time.Second)); remaining < 500*time.Millisecond {
+		ready := make(chan struct{})
+		timer.NewDebouncer(remaining+20*time.Millisecond, func() { close(ready) }).Trigger()
+		startup, stop := context.WithTimeout(t.Context(), 2*time.Second)
+		defer stop()
+		select {
+		case <-ready:
+		case <-startup.Done():
+			t.Fatal("rotation setup timed out")
+		}
+	}
 	logger.Info("initial-record")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -234,7 +246,16 @@ func TestConfiguredFollowDrainsRotationWithoutRepeatingTailLimit(t *testing.T) {
 		}).Trigger()
 	}
 	err := log.Query(ctx, conf, out, log.QueryOptions{Tail: 1, Follow: true, Raw: true})
-	<-done
+	if !out.started {
+		t.Fatalf("initial rotation record unavailable: %v", err)
+	}
+	wait, stopWait := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopWait()
+	select {
+	case <-done:
+	case <-wait.Done():
+		t.Fatal("rotation writer timed out")
+	}
 	if !errors.Is(err, context.Canceled) || out.lines != 131 || !strings.Contains(out.String(), "rotation-0000") {
 		t.Fatalf("rotation lost records: %v lines=%d %s", err, out.lines, out.String())
 	}
