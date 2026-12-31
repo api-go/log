@@ -341,3 +341,12 @@ func TestLegacyCanceledTopologyCheckpoint(t *testing.T) {
 		t.Fatalf("stale cancellation: %+v", edge)
 	}
 }
+
+func BenchmarkLogFieldFilter(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if !collector.ValidLogFieldFilter("traceid", "example-trace-123") {
+			b.Fatal("valid trace filter rejected")
+		}
+	}
+}
