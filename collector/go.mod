@@ -4,15 +4,15 @@ go 1.25.0
 
 require (
 	github.com/api-go/cast v1.5.9
-	github.com/api-go/file v1.5.11
-	github.com/api-go/log v1.5.27
-	github.com/api-go/safe v1.5.6
+	github.com/api-go/file v1.5.12
+	github.com/api-go/log v1.5.28
+	github.com/api-go/safe v1.5.7
 	github.com/blevesearch/bleve/v2 v2.6.0
 )
 
 require (
 	github.com/RoaringBitmap/roaring/v2 v2.14.5 // indirect
-	github.com/api-go/config v1.5.10 // indirect
+	github.com/api-go/config v1.5.11 // indirect
 	github.com/api-go/encoding v1.5.9 // indirect
 	github.com/api-go/id v1.5.10 // indirect
 	github.com/api-go/jsmod v1.5.6 // indirect
@@ -41,8 +41,8 @@ require (
 	github.com/json-iterator/go v0.0.0-20171115153421-f7279a603ede // indirect
 	github.com/mschoch/smat v0.2.0 // indirect
 	go.etcd.io/bbolt v1.4.0 // indirect
-	golang.org/x/crypto v0.52.0 // indirect
-	golang.org/x/sys v0.45.0 // indirect
+	golang.org/x/crypto v0.55.0 // indirect
+	golang.org/x/sys v0.47.0 // indirect
 	google.golang.org/protobuf v1.36.6 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

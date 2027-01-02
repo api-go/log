@@ -1,6 +1,11 @@
 # 日志采集器
 
-使用 `go get github.com/api-go/log/collector@v1.5.27` 安装。导入路径不变，最低要求为 log v1.5.27，旧版根模块包含同名包。
+## v1.5.28
+
+最低要求 Go 1.25.0。golang.org/x/crypto v0.55.0, golang.org/x/sys v0.47.0.
+
+
+使用 `go get github.com/api-go/log/collector@v1.5.28` 安装。导入路径不变，最低要求为 log v1.5.28，旧版根模块包含同名包。
 
 - 用 Client.Run 跟随轮转文件，或用 Client.SendFile 发送单个归档。Server.ServeHTTP 负责接收和查询。用 WriteCredential 派生应用写入凭证，查询凭证单独配置。
 - Client 提供 Events、Summary、Recent、RecentRange、RecentRangeField、RecentScoped 和 Tail。用 ValidRecentRange 和 ValidLogFieldFilter 校验条件。
