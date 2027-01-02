@@ -1,5 +1,10 @@
 # @go/log
 
+## v1.5.28
+
+最低要求 Go 1.25.0。golang.org/x/sys v0.47.0, golang.org/x/crypto v0.55.0.
+
+
 采集器拆分后，基础模块保留控制台渲染、归档查询和命令接口，不再依赖 shell 或 Bleve。仅采集器使用 Bleve。
 
 使用采集功能的项目执行 `go get github.com/api-go/log@v1.5.27 github.com/api-go/log/collector@v1.5.27`，原 import 路径不变。只写日志或查询本地文件无需安装采集器。

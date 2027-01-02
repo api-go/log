@@ -1,5 +1,14 @@
 ## v1.5.27 模块拆分验证
 
+## v1.5.28
+
+GOWORK=off · go test -v ./... · go test -bench=. ./... -benchtime=100ms · PASS
+
+BenchmarkLoggerInfo-16 · 1530 ns/op
+
+API review via go doc -all and exported declarations (getExports unavailable).
+
+
 - GOWORK=off 下 go test -v ./...、go test -bench=. ./... 和 go vet ./... 通过。BenchmarkArchiveWrite 为 7878 ns/op，2826 B/op。异步压测触发队列丢弃提示，吞吐量不代表持久化速度。
 - getExports 不可用，以 go doc -all 和导出源码交叉核对，查询与渲染签名保持兼容。
 

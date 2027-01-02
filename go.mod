@@ -4,18 +4,18 @@ go 1.25.0
 
 require (
 	github.com/api-go/cast v1.5.9
-	github.com/api-go/config v1.5.10
-	github.com/api-go/file v1.5.11
+	github.com/api-go/config v1.5.11
+	github.com/api-go/file v1.5.12
 	github.com/api-go/id v1.5.10
 	github.com/api-go/rand v1.5.5
 	github.com/api-go/timer v1.5.2
-	golang.org/x/sys v0.45.0
+	golang.org/x/sys v0.47.0
 )
 
 require (
 	github.com/api-go/encoding v1.5.9 // indirect
 	github.com/api-go/jsmod v1.5.6 // indirect
-	github.com/api-go/safe v1.5.6 // indirect
-	golang.org/x/crypto v0.52.0 // indirect
+	github.com/api-go/safe v1.5.7 // indirect
+	golang.org/x/crypto v0.55.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

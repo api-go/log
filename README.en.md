@@ -1,5 +1,10 @@
 # @go/log
 
+## v1.5.28
+
+Requires Go 1.25.0 or newer. golang.org/x/sys v0.47.0, golang.org/x/crypto v0.55.0.
+
+
 After the split, the base module keeps console rendering, archive queries and command APIs without shell or Bleve. Only the collector requires Bleve.
 
 Collector users can run `go get github.com/api-go/log@v1.5.27 github.com/api-go/log/collector@v1.5.27` without changing imports. Logging and local queries require only the base module.
